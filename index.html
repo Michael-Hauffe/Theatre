@@ -74,6 +74,8 @@ button, label.btn {
 button:hover:not(:disabled), label.btn:hover { border-color: var(--brass); color: #fff; }
 button:disabled { opacity: 0.4; cursor: not-allowed; }
 button:focus-visible, label.btn:focus-within, input:focus-visible { outline: 2px solid var(--brass); outline-offset: 2px; }
+/* The push-to-talk button turns red while you're talking. */
+#pttBtn.live { background: #c0262d; border-color: #e0474e; color: #fff; }
 .btn.primary { background: var(--brass); color: #1a0d06; border-color: var(--brass); font-weight: 700; }
 .btn.primary:hover { background: #f0c070; color: #1a0d06; }
 /* A primary button that is switched off turns flat gray (e.g. Load movie while someone else has the projector). */
@@ -383,6 +385,8 @@ body.nohud .hud, body.nohud #tags, body.nohud #joy, body.nohud #updown, body.noh
         <input id="say" maxlength="200" placeholder="Whisper to the room…" aria-label="Message">
         <button type="submit">Say</button>
         <button type="button" id="boo">Boo!</button>
+        <!-- Push-to-talk: hold it (or the Z key) and everyone in the room hears you. Shown only in a room. -->
+        <button type="button" id="pttBtn" hidden title="Hold to talk to everyone in the room (Z)">Hold to talk (Z)</button>
       </form>
     </div>
   </div>
@@ -455,6 +459,7 @@ body.nohud .hud, body.nohud #tags, body.nohud #joy, body.nohud #updown, body.noh
           <dt><kbd>G</kbd></dt><dd>Switch to your next snack</dd>
           <dt><kbd>T</kbd> <span class="alt">hold</span></dt><dd>Throw it. Hold longer to throw harder</dd>
           <dt><kbd>R</kbd></dt><dd>Talk to Mortimer at the counter (or to Gary in the lobby corner, at Christmas)</dd>
+          <dt><kbd>Z</kbd> (hold)</dt><dd>Push to talk: everyone in the room hears your voice while you hold it</dd>
           <dt><kbd>X</kbd></dt><dd>Pick up thrown food you're next to (or click it)</dd>
         </dl>
       </section>
@@ -2855,6 +2860,7 @@ addEventListener("keydown", (e) => {
   if (k === "h") setHud(document.body.classList.contains("nohud"));
   if (k === "f") eatHeld();
   if (k === "g") switchHeld();
+  if (k === "z" && !e.repeat) pttDown();   // Push-to-talk: held down (see "Push-to-talk"; let go handled below)
   if (k === "r") { if (garyIsCloser()) talkGary(); else talkNpc(); }   // whoever you're standing next to: Gary (Christmas) or Mortimer
   if (k === "x") pickUpNearest(); // pick up thrown food
   if (k === "p") copyDebug(); // Copy Debug Screen
@@ -2872,7 +2878,8 @@ addEventListener("keydown", (e) => {
   if (k === "]") nudgeSubs(0.5);
   if ([" ", "arrowup", "arrowdown", "arrowleft", "arrowright"].includes(k)) e.preventDefault();
 });
-addEventListener("keyup", (e) => keys.delete(e.key.toLowerCase()));
+addEventListener("keyup", (e) => { keys.delete(e.key.toLowerCase()); if (e.key.toLowerCase() === "z") pttUp(); });   // letting go of Z stops push-to-talk
+addEventListener("blur", pttUp);   // switching to another window also stops it, so you can't get stuck talking
 addEventListener("blur", () => keys.clear());
 
 // Drag on the 3D view to look around (mouse or finger). Touch turns a bit faster than mouse.
@@ -3338,7 +3345,7 @@ function sharePresence(force) {
   if (!room) return;
   const g = { x: +me.x.toFixed(2), y: +me.y.toFixed(2), z: +me.z.toFixed(2), r: +me.yaw.toFixed(3), c: myColor };
   const patch = { g };
-  if (force) { patch.film = film ? { n: film.n, d: film.d } : null; patch.say = me.say ? { t: me.say, k: me.sayAt } : null; patch.nick = myNick; patch.ver = BUILD; /* which version of the game this player is running */ patch.share = sharing || null; patch.hold = heldItem() ? heldItem().id : null; patch.emo = myEmote; /* my latest emote (see "emotes") */ patch.legs = myLegsLost || null; /* legs Mortimer stole from me */ patch.lost = myPartsLost || null; /* limbs I've lost to fireworks */ patch.lbs = myLbs > BASE_LBS ? Math.round(myLbs) : null; /* my weight (Independence Day) */ if (amRoomHost()) patch.heirs = heirList(); if (amRoomHost()) { patch.hol = holiday || null; /* host: the room's holiday (see "Holidays") */ patch.tg = thanksgiving || null; /* the same, for guests still on v2.20 */ } patch.feed = amProj() && feedPlan.length ? feedPlan : null; /* who passes the picture to whom */ patch.pic = !amProj() && remoteOn && !repair.tries && !repair.gaveUp; /* our picture works: we can pass it on */ /* host: who takes over if I leave (see "Keeping the room alive") */ }
+  if (force) { patch.film = film ? { n: film.n, d: film.d } : null; patch.say = me.say ? { t: me.say, k: me.sayAt } : null; patch.nick = myNick; patch.ver = BUILD; /* which version of the game this player is running */ patch.vc = 1; /* this game has voice chat (see "Push-to-talk") */ patch.talk = talkingNow() ? 1 : null; /* I'm talking right now */ patch.share = sharing || null; patch.hold = heldItem() ? heldItem().id : null; patch.emo = myEmote; /* my latest emote (see "emotes") */ patch.legs = myLegsLost || null; /* legs Mortimer stole from me */ patch.lost = myPartsLost || null; /* limbs I've lost to fireworks */ patch.lbs = myLbs > BASE_LBS ? Math.round(myLbs) : null; /* my weight (Independence Day) */ if (amRoomHost()) patch.heirs = heirList(); if (amRoomHost()) { patch.hol = holiday || null; /* host: the room's holiday (see "Holidays") */ patch.tg = thanksgiving || null; /* the same, for guests still on v2.20 */ } patch.feed = amProj() && feedPlan.length ? feedPlan : null; /* who passes the picture to whom */ patch.pic = !amProj() && remoteOn && !repair.tries && !repair.gaveUp; /* our picture works: we can pass it on */ /* host: who takes over if I leave (see "Keeping the room alive") */ }
   room.presence(patch).catch(() => {});
 }
 // Send the shared playback state on its own channel.
@@ -3414,6 +3421,7 @@ function onPeers(ch) {
   if (!syncRoom) considerPb(ch.peers);
   remoteDur = 0; for (const pe of ch.peers) { const fl = pe.presence && pe.presence.film; if (!pe.sameTab && fl && typeof fl === "object") remoteDur = Math.max(remoteDur, clamp(num(fl.d, 0), 0, 360000)); }
   syncCalls();
+  syncVoice();   // voice calls to anyone new, hang up on anyone gone (see "Push-to-talk")
   renderCrowd(); updateNotice();
 }
 
@@ -3428,12 +3436,14 @@ function renderCrowd() {
   for (const r of rows) {
     const li = document.createElement("li");
     const dot = document.createElement("span"); dot.className = "dot"; dot.style.background = cssHex(SHEETS[r.c].hex);
-    const who = document.createElement("span"); who.className = "who"; who.textContent = r.name;
+    const talking = r.peer === myPeerId() ? talkingNow() : friendTalking(r.peer);   // holding push-to-talk right now
+    const who = document.createElement("span"); who.className = "who"; who.textContent = r.name + (talking ? " \u{1F399}\uFE0F" : "");
     const fl = document.createElement("span"); fl.className = "film";
     fl.textContent = r.lurking ? "still in the lobby" : r.peer !== proj.owner ? "Watching" : proj.kind === "movie" ? "Showing " + prettyFilm(proj.film) : proj.kind === "screen" ? "Sharing their screen" : "Choosing a movie";
     li.append(dot, who, fl); list.appendChild(li);
   }
   const n = rows.length;
+  $("pttBtn").hidden = !room;   // push-to-talk only makes sense with others in the room
   $("status").innerHTML = "";
   const b = document.createElement("b");
   if (!room) { $("status").textContent = "Watching solo"; return; }
@@ -4120,6 +4130,7 @@ const inCalls = new Map();
 // Someone is calling with a picture: answer immediately, then show it if they're the projectionist.
 function onCall(call) {
   if (!p2p) { try { call.close(); } catch {} return; }
+  if (call.metadata && call.metadata.kind === "voice") { onVoiceCall(call); return; }   // someone's voice, not a picture (see "Push-to-talk")
   // A newer call from the same person replaces their older one.
   const old = inCalls.get(call.peer);
   if (old && old.call !== call) { inCalls.delete(call.peer); if (currentCall === old.call) currentCall = null; try { old.call.close(); } catch {} }
@@ -4158,6 +4169,119 @@ function showRemote(entry) {
 function endRemote() {
   remoteOn = false; remoteStream = null; rVideo.srcObject = null; rAudio.srcObject = null;
   useScreenSource(); updateNotice(); updateSound();
+}
+
+/* ---------------- Push-to-talk voice chat ----------------
+   Hold Z (or hold the "Hold to talk" button) and everyone else in the room hears your voice.
+   - The first time you press it, the browser asks to use your microphone. After that the microphone
+     stays connected while you're in the room, but nothing is sent unless you're holding the button:
+     the rest of the time its sound is switched off (silence), so the others hear only what you say
+     while holding it. (The browser's "microphone in use" sign stays on while you're in the room.)
+   - Your voice goes straight from your computer to each of the others, on its own "voice" call,
+     separate from the projector's picture calls. Everyone who has turned their microphone on calls
+     everyone else; the others just listen. Only players whose game has voice (v2.42 or later; they
+     say so with "vc" in their presence) are called, so an older page never gets a call it doesn't
+     understand.
+   - While you hold the button, your name tag (and your line in "In the house") shows a microphone, so
+     people can see who is talking.
+   - The browser cleans up your voice before sending it (echo cancellation, noise suppression and
+     automatic volume), so the movie playing from your speakers is mostly not sent along with it. */
+let micStream = null;          // my microphone, once allowed (null until the first press)
+let micState = "off";          // "off" (never asked), "asking", "ready" or "blocked" (debug screen)
+let pttHeld = false;           // am I holding the talk button/key right now?
+let pttSince = 0;              // when I started holding it (debug screen)
+let talkTotal = 0;             // how many times I've talked (debug screen)
+const voiceOut = new Map();    // my voice calls to others: their id -> call
+const voiceIn = new Map();     // others' voice calls to me: their id -> { call, audio (the <audio> playing it) }
+// Is my voice going out right now? (Holding the button, with the microphone allowed.)
+function talkingNow() { return pttHeld && !!micStream; }
+// Start or stop sending: switch the microphone's sound on or off, and tell everyone (for the mic sign).
+function setTalking(on) {
+  const was = talkingNow();
+  pttHeld = on; if (on) pttSince = performance.now();
+  if (micStream) for (const tr of micStream.getAudioTracks()) tr.enabled = talkingNow();
+  if (talkingNow() !== was) { if (talkingNow()) talkTotal++; sharePresence(true); renderCrowd(); }
+  $("pttBtn").classList.toggle("live", talkingNow());
+  $("pttBtn").textContent = talkingNow() ? "Talking… (Z)" : "Hold to talk (Z)";
+}
+// The talk button or key went down. The first time, ask for the microphone first; if the button is
+// still held once it's allowed, start talking straight away.
+async function pttDown() {
+  if (!room) { toast("Voice chat works in a room with friends."); return; }
+  pttHeld = true;
+  if (!micStream) {
+    if (micState === "asking") return;
+    micState = "asking";
+    try {
+      micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false });
+      micState = "ready";
+      for (const tr of micStream.getAudioTracks()) tr.enabled = false;   // silent until held
+      toast("Microphone on. Hold Z (or the button) whenever you want to talk.");
+      sharePresence(true); syncVoice();
+    } catch (err) {
+      micState = "blocked"; pttHeld = false;
+      toast("Couldn't use your microphone. Allow it in the address bar (the lock or camera icon), then try again.");
+      return;
+    }
+  }
+  setTalking(pttHeld);
+}
+// The talk button or key came up: stop sending.
+function pttUp() { if (pttHeld) setTalking(false); }
+// Keep my voice calls matching the room: call everyone with voice who isn't called yet (or whose
+// call broke), and hang up on anyone who left. Runs when people come and go, and every 5 seconds.
+function syncVoice() {
+  if (!p2p || !room || !micStream) { for (const id of [...voiceOut.keys()]) dropVoice(id); return; }
+  const want = new Set();
+  for (const pe of peersSnap) if (!pe.sameTab && pe.kind === "viewer" && pe.presence && pe.presence.vc) want.add(pe.peer);
+  for (const id of [...voiceOut.keys()]) {
+    const c = voiceOut.get(id), st = c.peerConnection && c.peerConnection.iceConnectionState;
+    if (!want.has(id) || st === "failed" || st === "closed") dropVoice(id);   // left, or the call broke (it's redialed below)
+  }
+  for (const id of want) {
+    if (voiceOut.has(id)) continue;
+    const call = p2p.peer.call(id, micStream, { metadata: { kind: "voice" } }); if (!call) continue;
+    voiceOut.set(id, call);
+    const end = () => { if (voiceOut.get(id) === call) voiceOut.delete(id); };
+    call.on("close", end); call.on("error", end);
+  }
+}
+// Hang up my voice call to one person.
+function dropVoice(id) { const c = voiceOut.get(id); voiceOut.delete(id); if (c) { try { c.close(); } catch {} } }
+setInterval(syncVoice, 5000);
+// Someone is calling with their voice (see onCall): answer without sending anything back, and play
+// what they say through a hidden <audio> element.
+function onVoiceCall(call) {
+  const old = voiceIn.get(call.peer);
+  if (old) { try { old.call.close(); } catch {} old.audio.srcObject = null; old.audio.remove(); }
+  const audio = document.createElement("audio"); audio.autoplay = true; audio.hidden = true; document.body.appendChild(audio);
+  const entry = { call, audio };
+  voiceIn.set(call.peer, entry);
+  call.answer();
+  call.on("stream", (st) => { audio.srcObject = st; audio.play().catch(() => {}); });
+  const end = () => { if (voiceIn.get(call.peer) === entry) voiceIn.delete(call.peer); audio.srcObject = null; audio.remove(); };
+  call.on("close", end); call.on("error", end);
+}
+// Leaving the room: hang up every voice call, and let go of the microphone.
+function voiceDown() {
+  pttUp();
+  for (const id of [...voiceOut.keys()]) dropVoice(id);
+  for (const [, v] of voiceIn) { try { v.call.close(); } catch {} v.audio.srcObject = null; v.audio.remove(); }
+  voiceIn.clear();
+  if (micStream) { for (const tr of micStream.getTracks()) tr.stop(); micStream = null; micState = "off"; }
+}
+// Is a friend talking right now? (They say so in their presence; see sharePresence.)
+function friendTalking(peer) { const pe = peersSnap.find((p) => p.peer === peer); return !!(pe && pe.presence && pe.presence.talk); }
+// Rows for the debug screen.
+function voiceRows() {
+  const st = (c) => (c.peerConnection ? c.peerConnection.iceConnectionState : "starting");
+  return [
+    ["Microphone", micState + (micStream ? " (" + micStream.getAudioTracks().map((t) => t.readyState + (t.enabled ? ", sending" : ", silent")).join(" ") + ")" : "")],
+    ["Talking", talkingNow() ? "yes, for " + ((performance.now() - pttSince) / 1000).toFixed(1) + "s" : "no"] ,
+    ["Times talked", String(talkTotal)],
+    ["My voice to", [...voiceOut].map(([id, c]) => whoIs(id) + "=" + st(c)).join(", ") || "nobody"],
+    ["Hearing", [...voiceIn].map(([id, v]) => whoIs(id) + "=" + st(v.call) + (friendTalking(id) ? " (talking)" : "")).join(", ") || "nobody"]
+  ];
 }
 
 // ---- Fresh start between showings ----
@@ -4381,6 +4505,7 @@ async function attachRoom(net) {
 function roomDown(why) {
   if (!room) return;
   reconn = null;
+  voiceDown();   // hang up voice chat and let go of the microphone (see "Push-to-talk")
   room = null; syncRoom = null; peersSnap = [];
   for (const id of [...calls.keys()]) dropCall(id);
   if (currentCall) { try { currentCall.close(); } catch {} } currentCall = null; remoteOn = false; remoteStream = null; rVideo.srcObject = null; rAudio.srcObject = null; hostSharing = false;
@@ -4716,7 +4841,13 @@ function joinRows() {
 
 // Welcome-screen wiring. Opening an invite link (…#K7QPM) fills in the code for you.
 $("nick").value = myNick;
-$("copyDiag").addEventListener("click", copyDebug);   // copy the debug screen from the welcome screen
+$("copyDiag").addEventListener("click", copyDebug);
+// The "Hold to talk" button: talking while it's pressed (mouse or finger), stopping when let go or
+// when the pointer slides off it.
+{ const b = $("pttBtn");
+  b.addEventListener("pointerdown", (e) => { e.preventDefault(); try { b.setPointerCapture(e.pointerId); } catch {} pttDown(); });
+  for (const ev of ["pointerup", "pointercancel", "lostpointercapture"]) b.addEventListener(ev, pttUp);
+  b.addEventListener("contextmenu", (e) => e.preventDefault()); }   // a long press on a phone shouldn't open a menu   // copy the debug screen from the welcome screen
 $("joinForm").addEventListener("submit", (e) => { e.preventDefault(); join($("code").value); });
 // Just look around alone: the Holiday dropdown works here too.
 $("solo").addEventListener("click", () => { readNick(); setHoliday(pickedHoliday()); enterTheater(); });
@@ -6049,7 +6180,7 @@ function updateFP(t, dt) {
 // Frame-rate counter (updated in the main loop).
 let fps = 0, fpsFrames = 0, fpsT = performance.now();
 // Version label shown on the debug screen. Update it when making a notable change.
-const BUILD = "v2.41 · 2026-11-18";
+const BUILD = "v2.42 · 2026-12-10";
 
 /* ---------------- STAYING UP TO DATE ----------------
    GitHub Pages lets browsers reuse a saved copy of this page for up to 10 minutes, so right after
@@ -6116,6 +6247,8 @@ function routeLinks() {
   try { if (room && room.links) for (const [id, cn] of room.links()) out.push(["Room link to " + whoIs(id), cn.peerConnection]); } catch {}
   for (const [id, c] of calls) out.push(["Video to " + whoIs(id), c.call.peerConnection]);
   for (const [id, ic] of inCalls) out.push(["Video from " + whoIs(id), ic.call.peerConnection]);
+  for (const [id, c] of voiceOut) out.push(["Voice to " + whoIs(id), c.peerConnection]);     // push-to-talk
+  for (const [id, v] of voiceIn) out.push(["Voice from " + whoIs(id), v.call.peerConnection]);
   return out.filter(([, pc]) => pc);
 }
 setInterval(() => { for (const [, pc] of routeLinks()) noteRoute(pc); }, 2000);
@@ -6136,6 +6269,7 @@ function dbgRows() {
   return [
     ["Last join attempt", joinRows()],   // how the most recent try at joining a room went (see joinLog)
     ["Routes", routeRows()],             // how each connection to other players is doing (see "Routes")
+    ["Voice chat", voiceRows()],          // push-to-talk: my microphone, who I'm sending to and hearing (see "Push-to-talk")
     ["Room", [
       ["Build", BUILD],
       ["Latest on website", latestBuild ? latestBuild + (latestBuild === BUILD ? " (up to date)" : " (refresh to update)") + ", checked " + new Date(latestCheckedAt).toLocaleTimeString() : "not checked yet"],
@@ -6679,7 +6813,8 @@ function frame() {
   me.tag.nm.style.display = myShow ? "none" : "";
 
   // names for others (cheap: once per frame text only when changed)
-  for (const [peer, o] of others) { const pe = peersSnap.find((p) => p.peer === peer); const n = nameFor(pe); if (o.tag.nm.textContent !== n) o.tag.nm.textContent = n; }
+  for (const [peer, o] of others) { const pe = peersSnap.find((p) => p.peer === peer); const n = nameFor(pe) + (friendTalking(peer) ? " \u{1F399}\uFE0F" : ""); if (o.tag.nm.textContent !== n) o.tag.nm.textContent = n; }   // a microphone while they're talking
+  { const n = talkingNow() ? "You \u{1F399}\uFE0F" : "You"; if (me.tag.nm.textContent !== n) me.tag.nm.textContent = n; }
 
   // send my position (~12/s while moving)
   if (room && entered && t - lastSent > 0.08) {
