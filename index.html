@@ -75,6 +75,21 @@ button:hover:not(:disabled), label.btn:hover { border-color: var(--brass); color
 button:disabled { opacity: 0.4; cursor: not-allowed; }
 button:focus-visible, label.btn:focus-within, input:focus-visible { outline: 2px solid var(--brass); outline-offset: 2px; }
 /* The push-to-talk button turns red while you're talking. */
+/* The Voice settings panel (see "Voice sound"). */
+#voicePanel { position: fixed; right: 12px; bottom: 74px; z-index: 6; width: min(320px, calc(100vw - 24px)); background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 10px 12px; backdrop-filter: blur(6px); max-height: 60vh; overflow-y: auto; }
+#voicePanel .vhead { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+#voicePanel .vhead button { background: none; border: 0; color: var(--smoke); font-size: 20px; cursor: pointer; line-height: 1; }
+#voicePanel .vrow { display: grid; grid-template-columns: 1fr 120px 44px; gap: 8px; align-items: center; margin: 6px 0; }
+#voicePanel .vname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#voicePanel .vpct { text-align: right; font-variant-numeric: tabular-nums; color: var(--brass); }
+#voicePanel .vsub { font-size: 10px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--brass); margin: 12px 0 2px; font-weight: 700; }
+#voicePanel .fine { margin: 4px 0; font-size: 12px; color: var(--smoke); }
+#voicePanel .meter { position: relative; height: 8px; background: rgba(255,255,255,0.1); border-radius: 4px; overflow: hidden; }
+#micLevel { height: 100%; width: 0; background: var(--smoke); transition: width 60ms linear; }
+#micLevel.over { background: #5fbf6a; }   /* green while your voice is getting through */
+#sensMark { position: absolute; top: -2px; bottom: -2px; width: 2px; background: var(--brass); }
+#crowd .spk { margin-left: 2px; }
+#voiceBtn.on { border-color: var(--brass); }
 #pttBtn.live, #micBtn.live { background: #c0262d; border-color: #e0474e; color: #fff; }   /* and the Mic button while the open mic is on */
 .btn.primary { background: var(--brass); color: #1a0d06; border-color: var(--brass); font-weight: 700; }
 .btn.primary:hover { background: #f0c070; color: #1a0d06; }
@@ -389,6 +404,8 @@ body.nohud .hud, body.nohud #tags, body.nohud #joy, body.nohud #updown, body.noh
         <button type="button" id="pttBtn" hidden title="Hold to talk to everyone in the room (Z)">Hold to talk (Z)</button>
         <!-- Open mic: click once and everyone hears you all the time; click again to stop. Shown only in a room. -->
         <button type="button" id="micBtn" hidden title="Leave your microphone on so everyone hears you all the time (N)">Mic: off (N)</button>
+        <!-- Voice settings: mic sensitivity and each friend's volume (see "Voice sound"). Shown only in a room. -->
+        <button type="button" id="voiceBtn" hidden title="Mic sensitivity and each person's volume">Voice</button>
       </form>
     </div>
   </div>
@@ -488,7 +505,17 @@ body.nohud .hud, body.nohud #tags, body.nohud #joy, body.nohud #updown, body.noh
 </div>
 
 <!-- Welcome screen: pick a name and bedsheet, then host, join with a code, or look around alone. -->
-<div id="faceSplats" aria-hidden="true"></div>   <!-- tomato/cranberry splats on your view (see "Face splats") -->
+<div id="faceSplats" aria-hidden="true"></div>
+<!-- Voice settings (the Voice button): mic sensitivity with a live meter, and a volume for each friend. -->
+<div id="voicePanel" hidden role="dialog" aria-label="Voice settings">
+  <div class="vhead"><b>Voice settings</b><button type="button" id="voiceClose" aria-label="Close">&times;</button></div>
+  <label class="vrow"><span class="vname">Mic sensitivity</span><input type="range" id="sens" min="0" max="100" step="1" value="100" aria-label="Mic sensitivity"><span class="vpct" id="sensVal">100%</span></label>
+  <div class="meter"><div id="micLevel"></div><div id="sensMark"></div></div>
+  <p class="fine" id="meterNote"></p>
+  <p class="fine">Sound quieter than the line isn't sent. 100% sends everything; lower it to keep out background noise. 0% sends nothing.</p>
+  <div class="vsub">Volume for each person (just for you)</div>
+  <div id="volList"></div>
+</div>   <!-- tomato/cranberry splats on your view (see "Face splats") -->
 <div id="lobby">
   <div class="marquee">
     <div class="eyebrow">Tonight · Screen One</div>
@@ -3442,12 +3469,16 @@ function renderCrowd() {
     const dot = document.createElement("span"); dot.className = "dot"; dot.style.background = cssHex(SHEETS[r.c].hex);
     const talking = r.peer === myPeerId() ? talkingNow() : friendTalking(r.peer);   // holding push-to-talk right now
     const who = document.createElement("span"); who.className = "who"; who.textContent = r.name + (talking ? " \u{1F399}\uFE0F" : "");
+    // A speaker that shows while their voice is actually coming through (see "Voice sound").
+    const spk = document.createElement("span"); spk.className = "spk"; spk.textContent = " \u{1F50A}"; spk.title = "Speaking"; spk.hidden = !speaking.has(r.peer); who.appendChild(spk);
+    li.dataset.peer = r.peer;
     const fl = document.createElement("span"); fl.className = "film";
     fl.textContent = r.lurking ? "still in the lobby" : r.peer !== proj.owner ? "Watching" : proj.kind === "movie" ? "Showing " + prettyFilm(proj.film) : proj.kind === "screen" ? "Sharing their screen" : "Choosing a movie";
     li.append(dot, who, fl); list.appendChild(li);
   }
   const n = rows.length;
-  $("pttBtn").hidden = $("micBtn").hidden = !room;   // push-to-talk and the open mic only make sense with others in the room
+  $("pttBtn").hidden = $("micBtn").hidden = $("voiceBtn").hidden = !room;   // voice chat only makes sense with others in the room
+  if (!room) toggleVoicePanel(false); else if (!$("voicePanel").hidden) renderVoicePanel();   // keep the volume sliders matching who's here
   $("status").innerHTML = "";
   const b = document.createElement("b");
   if (!room) { $("status").textContent = "Watching solo"; return; }
@@ -4198,6 +4229,7 @@ let pttHeld = false;           // am I holding the talk button/key right now?
 let pttSince = 0;              // when I started holding it (debug screen)
 let talkTotal = 0;             // how many times I've talked (debug screen)
 let openMic = false;           // is the open mic on (everyone hears me all the time)? Off each time you join.
+let rawMic = null;             // the microphone exactly as the browser gives it (micStream is what's sent; see "Voice sound")
 const voiceOut = new Map();    // my voice calls to others: their id -> call
 const voiceIn = new Map();     // others' voice calls to me: their id -> { call, audio (the <audio> playing it) }
 // Is my voice going out right now? (Holding the button, or the open mic is on, with the microphone allowed.)
@@ -4221,7 +4253,8 @@ async function ensureMic() {
   if (micState === "asking") return false;
   micState = "asking";
   try {
-    micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false });
+    rawMic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false });
+    micStream = buildMicGate(rawMic);   // what's actually sent: the microphone through the sensitivity gate
     micState = "ready";
     for (const tr of micStream.getAudioTracks()) tr.enabled = false;   // silent until held, or the open mic is turned on
     sharePresence(true); syncVoice();
@@ -4279,13 +4312,13 @@ setInterval(syncVoice, 5000);
 // what they say through a hidden <audio> element.
 function onVoiceCall(call) {
   const old = voiceIn.get(call.peer);
-  if (old) { try { old.call.close(); } catch {} old.audio.srcObject = null; old.audio.remove(); }
+  if (old) { try { old.call.close(); } catch {} unplugVoice(old); }
   const audio = document.createElement("audio"); audio.autoplay = true; audio.hidden = true; document.body.appendChild(audio);
-  const entry = { call, audio };
+  const entry = { call, audio, gain: null, an: null, src: null, level: -100, loudAt: 0 };
   voiceIn.set(call.peer, entry);
   call.answer();
-  call.on("stream", (st) => { audio.srcObject = st; audio.play().catch(() => {}); });
-  const end = () => { if (voiceIn.get(call.peer) === entry) voiceIn.delete(call.peer); audio.srcObject = null; audio.remove(); };
+  call.on("stream", (st) => { audio.srcObject = st; plugVoice(entry, st); audio.play().catch(() => {}); });
+  const end = () => { if (voiceIn.get(call.peer) === entry) voiceIn.delete(call.peer); unplugVoice(entry); };
   call.on("close", end); call.on("error", end);
 }
 // Leaving the room: hang up every voice call, and let go of the microphone.
@@ -4293,9 +4326,11 @@ function voiceDown() {
   pttUp();
   if (openMic) { const was = talkingNow(); openMic = false; applyTalk(was); }   // leaving the room turns the open mic off
   for (const id of [...voiceOut.keys()]) dropVoice(id);
-  for (const [, v] of voiceIn) { try { v.call.close(); } catch {} v.audio.srcObject = null; v.audio.remove(); }
+  for (const [, v] of voiceIn) { try { v.call.close(); } catch {} unplugVoice(v); }
   voiceIn.clear();
   if (micStream) { for (const tr of micStream.getTracks()) tr.stop(); micStream = null; micState = "off"; }
+  if (rawMic) { for (const tr of rawMic.getTracks()) tr.stop(); rawMic = null; }
+  if (gate) { try { gate.src.disconnect(); } catch {} gate = null; }
 }
 // Is a friend talking right now? (They say so in their presence; see sharePresence.)
 function friendTalking(peer) { const pe = peersSnap.find((p) => p.peer === peer); return !!(pe && pe.presence && pe.presence.talk); }
@@ -4308,9 +4343,148 @@ function voiceRows() {
     ["Open mic", openMic ? "on (everyone hears me)" : "off"],
     ["Times talked", String(talkTotal)],
     ["My voice to", [...voiceOut].map(([id, c]) => whoIs(id) + "=" + st(c)).join(", ") || "nobody"],
-    ["Hearing", [...voiceIn].map(([id, v]) => whoIs(id) + "=" + st(v.call) + (friendTalking(id) ? " (talking)" : "")).join(", ") || "nobody"]
+    ["Hearing", [...voiceIn].map(([id, v]) => whoIs(id) + "=" + st(v.call) + (friendTalking(id) ? " (talking)" : "") + " · volume " + Math.round(volFor(id) * 100) + "% · level " + Math.round(v.level) + " dB" + (v.gain ? "" : " (no mixer)")).join(", ") || "nobody"],
+    ["Mic sensitivity", voicePrefs.sens + "% (line at " + (sensDb(voicePrefs.sens) === -Infinity ? "none: everything sent" : sensDb(voicePrefs.sens) === Infinity ? "top: nothing sent" : Math.round(sensDb(voicePrefs.sens)) + " dB") + ")" + (gate ? " · mic level " + Math.round(gate.level) + " dB · gate " + (gate.open ? "open" : "closed") : " · no gate yet")],
+    ["Speaking now", [...speaking].map((id) => (id === myPeerId() ? "me" : whoIs(id))).join(", ") || "nobody"]
   ];
 }
+
+/* ---------------- Voice sound: sensitivity, per-person volume, who's speaking ----------------
+   - Mic sensitivity (the slider in Voice settings, 0–100%): sound quieter than the line isn't sent, so
+     breathing, typing and the room's hum stay out. 100% sends everything; lower it and you have to
+     speak up to be heard; 0% sends nothing at all. A live meter shows how loud your microphone is next to the line.
+     Remembered on this computer.
+   - Volume for each person (0–200%, also in Voice settings): how loud each friend's voice is in YOUR
+     ears only. Remembered on this computer by their name.
+   - Who's speaking: every computer listens to the voices it receives (and to your own microphone
+     while you're sending) and shows a speaker next to that person in "In the house" while there's
+     actual sound coming through.
+   How the sound flows: your microphone → a level meter → a gate (open when loud enough) → the
+   friends. A friend's voice → a level meter (for the speaker sign) → their volume → your speakers.
+   (Chrome only lets the browser's sound mixer hear a friend's voice if a page element is also playing
+   it, so each voice also has a hidden, muted <audio> element.) */
+let vctx = null;   // the page's sound mixer for voices (made the first time it's needed)
+function voiceCtx() {
+  if (!vctx) { try { vctx = new (window.AudioContext || window.webkitAudioContext)(); } catch { vctx = null; } }
+  if (vctx && vctx.state === "suspended") vctx.resume().catch(() => {});
+  return vctx;
+}
+// Saved settings (this computer only): mic sensitivity (%) and each friend's volume (name -> %).
+const VOICE_KEY = "ghostmatinee.voice";
+const voicePrefs = (() => { try { const v = JSON.parse(localStorage.getItem(VOICE_KEY) || "{}"); return { sens: clamp(num(v.sens, 100), 0, 100), vol: v.vol && typeof v.vol === "object" ? v.vol : {} }; } catch { return { sens: 100, vol: {} }; } })();
+function saveVoicePrefs() { try { localStorage.setItem(VOICE_KEY, JSON.stringify(voicePrefs)); } catch {} }
+// A friend's volume in my ears, as a fraction (1 = 100%). Looked up by their name.
+function volFor(peer) { const pe = peersSnap.find((p) => p.peer === peer); const v = voicePrefs.vol[nameFor(pe)]; return clamp(num(v, 100), 0, 200) / 100; }
+// How loud a sound is, in decibels (0 = as loud as can be, -100 = silence), from a level meter.
+const voiceLevelBuf = new Float32Array(1024);
+function levelDb(an) { an.getFloatTimeDomainData(voiceLevelBuf); let sum = 0; for (let i = 0; i < voiceLevelBuf.length; i++) sum += voiceLevelBuf[i] * voiceLevelBuf[i]; const rms = Math.sqrt(sum / voiceLevelBuf.length); return rms > 1e-5 ? Math.max(-100, 20 * Math.log10(rms)) : -100; }
+// Where the sensitivity line sits, in decibels: 100% = no line (everything is sent); lower settings need
+// louder sound (1% = only shouting); 0% = the line is above everything (nothing is sent: a mute).
+const sensDb = (sens) => (sens >= 100 ? -Infinity : sens <= 0 ? Infinity : -70 + (100 - sens) * 0.65);
+const SPEAK_DB = -55;   // a received voice at least this loud counts as "speaking"
+
+// My microphone's gate: microphone → meter; microphone → gate → what's sent. Returns the stream to
+// send. If the sound mixer isn't available, sends the microphone as it is (no gate).
+let gate = null;   // { src, an, g, open, openUntil, level }
+function buildMicGate(raw) {
+  const ctx = voiceCtx(); if (!ctx) return raw;
+  try {
+    const src = ctx.createMediaStreamSource(raw), an = ctx.createAnalyser(), g = ctx.createGain(), out = ctx.createMediaStreamDestination();
+    an.fftSize = 1024; src.connect(an); src.connect(g); g.connect(out);
+    gate = { src, an, g, open: sensDb(voicePrefs.sens) === -Infinity, openUntil: 0, level: -100 };
+    g.gain.value = gate.open ? 1 : 0;
+    return out.stream;
+  } catch { return raw; }
+}
+// A friend's voice arrived: route it through a meter and their volume to the speakers. (If the mixer
+// isn't available, play it from the <audio> element instead, up to 100%.)
+function plugVoice(entry, st) {
+  const ctx = voiceCtx(); if (!ctx) { entry.audio.volume = Math.min(1, volFor(entry.call.peer)); return; }
+  try {
+    entry.audio.muted = true;   // the element only keeps Chrome feeding the mixer; the mixer does the playing
+    const src = ctx.createMediaStreamSource(st), an = ctx.createAnalyser(), g = ctx.createGain();
+    an.fftSize = 1024; src.connect(an); src.connect(g); g.connect(ctx.destination);
+    g.gain.value = volFor(entry.call.peer);
+    Object.assign(entry, { src, an, gain: g });
+  } catch { entry.audio.muted = false; entry.audio.volume = Math.min(1, volFor(entry.call.peer)); }
+}
+// Disconnect a friend's voice from the mixer and remove its <audio> element.
+function unplugVoice(entry) {
+  try { entry.src && entry.src.disconnect(); entry.gain && entry.gain.disconnect(); } catch {}
+  entry.audio.srcObject = null; entry.audio.remove();
+}
+// Set a friend's volume (0–200%) in my ears, now and next time.
+function setVolFor(peer, pct) {
+  const pe = peersSnap.find((p) => p.peer === peer); if (!pe) return;
+  voicePrefs.vol[nameFor(pe)] = clamp(Math.round(pct), 0, 200); saveVoicePrefs();
+  const v = voiceIn.get(peer); if (!v) return;
+  if (v.gain) v.gain.gain.setTargetAtTime(volFor(peer), vctx.currentTime, 0.03); else v.audio.volume = Math.min(1, volFor(peer));
+}
+// Every 30 ms: open or close my gate by how loud the microphone is (staying open 300 ms after the
+// last loud moment, so words aren't clipped), measure friends' voices, and update the speaker signs.
+const speaking = new Set();   // ids of everyone (me included) whose voice is coming through right now
+setInterval(() => {
+  const now = performance.now(), was = [...speaking].join();
+  speaking.clear();
+  if (gate) {
+    gate.level = levelDb(gate.an);
+    const thr = sensDb(voicePrefs.sens);
+    if (gate.level >= thr) gate.openUntil = now + 300;
+    const open = thr === -Infinity || now < gate.openUntil;
+    if (open !== gate.open) { gate.open = open; gate.g.gain.setTargetAtTime(open ? 1 : 0, vctx.currentTime, open ? 0.005 : 0.05); }
+    if (talkingNow() && open && gate.level > SPEAK_DB) speaking.add(myPeerId());
+  }
+  for (const [id, v] of voiceIn) {
+    if (!v.an) continue;
+    v.level = levelDb(v.an);
+    if (v.level > SPEAK_DB) v.loudAt = now;
+    if (now - v.loudAt < 300) speaking.add(id);
+  }
+  if ([...speaking].join() !== was) showSpeakers();
+  if (!$("voicePanel").hidden) drawMicMeter();
+}, 30);
+// Show or hide the speaker sign next to each name in "In the house".
+function showSpeakers() { for (const li of $("crowdList").children) { const sp = li.querySelector(".spk"); if (sp) sp.hidden = !speaking.has(li.dataset.peer); } }
+
+// ---- The Voice settings panel ----
+// Opened with the "Voice" button next to Mic. Holds the mic sensitivity slider (with its meter) and a
+// volume slider for each friend in the room. The friends' list is rebuilt only when people come or go,
+// so a slider being dragged isn't swept away.
+let voiceListKey = "";
+function toggleVoicePanel(on) {
+  const p = $("voicePanel"); p.hidden = on === undefined ? !p.hidden : !on;
+  $("voiceBtn").classList.toggle("on", !p.hidden);
+  if (!p.hidden) { voiceListKey = ""; renderVoicePanel(); }
+}
+function renderVoicePanel() {
+  $("sensVal").textContent = voicePrefs.sens + "%"; $("sens").value = voicePrefs.sens;
+  const ppl = peersSnap.filter((pe) => !pe.sameTab && pe.kind === "viewer");
+  const key = ppl.map((pe) => pe.peer + ":" + nameFor(pe)).join("|");
+  if (key === voiceListKey) return; voiceListKey = key;
+  const box = $("volList"); box.textContent = "";
+  if (!ppl.length) { const p = document.createElement("p"); p.className = "fine"; p.textContent = "Nobody else is here yet."; box.appendChild(p); return; }
+  for (const pe of ppl) {
+    const row = document.createElement("label"); row.className = "vrow";
+    const nm = document.createElement("span"); nm.className = "vname"; nm.textContent = nameFor(pe);
+    const sl = document.createElement("input"); sl.type = "range"; sl.min = 0; sl.max = 200; sl.step = 5; sl.value = Math.round(volFor(pe.peer) * 100);
+    sl.setAttribute("aria-label", "Volume for " + nameFor(pe));
+    const pc = document.createElement("span"); pc.className = "vpct"; pc.textContent = sl.value + "%";
+    sl.addEventListener("input", () => { pc.textContent = sl.value + "%"; setVolFor(pe.peer, +sl.value); });
+    row.append(nm, sl, pc); box.appendChild(row);
+  }
+}
+// The meter under the sensitivity slider: how loud the microphone is right now, with the line where
+// sound starts being sent. (Turn the mic on with Z or Mic to see it move.)
+function drawMicMeter() {
+  const lv = gate ? gate.level : -100, toPct = (db) => clamp((db + 80) / 80 * 100, 0, 100);
+  $("micLevel").style.width = toPct(lv) + "%";
+  $("micLevel").classList.toggle("over", !!gate && gate.open);
+  const thr = sensDb(voicePrefs.sens); $("sensMark").style.left = (thr === -Infinity ? 0 : thr === Infinity ? 100 : toPct(thr)) + "%";
+  $("meterNote").textContent = !gate ? "Press Z or Mic once to see your microphone level." : gate.open ? "Your voice is getting through." : "Below the line: not sent.";
+}
+$("sens").addEventListener("input", () => { voicePrefs.sens = clamp(+$("sens").value | 0, 0, 100); $("sensVal").textContent = voicePrefs.sens + "%"; saveVoicePrefs(); });
+$("voiceBtn").addEventListener("click", () => toggleVoicePanel());
+$("voiceClose").addEventListener("click", () => toggleVoicePanel(false));
 
 // ---- Fresh start between showings ----
 // Runs on EVERY computer whenever the projector is freed (Stop movie, Stop sharing,
@@ -6209,7 +6383,7 @@ function updateFP(t, dt) {
 // Frame-rate counter (updated in the main loop).
 let fps = 0, fpsFrames = 0, fpsT = performance.now();
 // Version label shown on the debug screen. Update it when making a notable change.
-const BUILD = "v2.43 · 2026-12-10";
+const BUILD = "v2.44 · 2026-12-10";
 
 /* ---------------- STAYING UP TO DATE ----------------
    GitHub Pages lets browsers reuse a saved copy of this page for up to 10 minutes, so right after
