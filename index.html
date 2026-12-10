@@ -75,7 +75,7 @@ button:hover:not(:disabled), label.btn:hover { border-color: var(--brass); color
 button:disabled { opacity: 0.4; cursor: not-allowed; }
 button:focus-visible, label.btn:focus-within, input:focus-visible { outline: 2px solid var(--brass); outline-offset: 2px; }
 /* The push-to-talk button turns red while you're talking. */
-#pttBtn.live { background: #c0262d; border-color: #e0474e; color: #fff; }
+#pttBtn.live, #micBtn.live { background: #c0262d; border-color: #e0474e; color: #fff; }   /* and the Mic button while the open mic is on */
 .btn.primary { background: var(--brass); color: #1a0d06; border-color: var(--brass); font-weight: 700; }
 .btn.primary:hover { background: #f0c070; color: #1a0d06; }
 /* A primary button that is switched off turns flat gray (e.g. Load movie while someone else has the projector). */
@@ -387,6 +387,8 @@ body.nohud .hud, body.nohud #tags, body.nohud #joy, body.nohud #updown, body.noh
         <button type="button" id="boo">Boo!</button>
         <!-- Push-to-talk: hold it (or the Z key) and everyone in the room hears you. Shown only in a room. -->
         <button type="button" id="pttBtn" hidden title="Hold to talk to everyone in the room (Z)">Hold to talk (Z)</button>
+        <!-- Open mic: click once and everyone hears you all the time; click again to stop. Shown only in a room. -->
+        <button type="button" id="micBtn" hidden title="Leave your microphone on so everyone hears you all the time (N)">Mic: off (N)</button>
       </form>
     </div>
   </div>
@@ -460,6 +462,7 @@ body.nohud .hud, body.nohud #tags, body.nohud #joy, body.nohud #updown, body.noh
           <dt><kbd>T</kbd> <span class="alt">hold</span></dt><dd>Throw it. Hold longer to throw harder</dd>
           <dt><kbd>R</kbd></dt><dd>Talk to Mortimer at the counter (or to Gary in the lobby corner, at Christmas)</dd>
           <dt><kbd>Z</kbd> (hold)</dt><dd>Push to talk: everyone in the room hears your voice while you hold it</dd>
+          <dt><kbd>N</kbd></dt><dd>Open mic on/off: everyone hears you all the time until you turn it off</dd>
           <dt><kbd>X</kbd></dt><dd>Pick up thrown food you're next to (or click it)</dd>
         </dl>
       </section>
@@ -2860,6 +2863,7 @@ addEventListener("keydown", (e) => {
   if (k === "h") setHud(document.body.classList.contains("nohud"));
   if (k === "f") eatHeld();
   if (k === "g") switchHeld();
+  if (k === "n" && !e.repeat) toggleOpenMic();   // open mic on/off (see "Push-to-talk")
   if (k === "z" && !e.repeat) pttDown();   // Push-to-talk: held down (see "Push-to-talk"; let go handled below)
   if (k === "r") { if (garyIsCloser()) talkGary(); else talkNpc(); }   // whoever you're standing next to: Gary (Christmas) or Mortimer
   if (k === "x") pickUpNearest(); // pick up thrown food
@@ -3443,7 +3447,7 @@ function renderCrowd() {
     li.append(dot, who, fl); list.appendChild(li);
   }
   const n = rows.length;
-  $("pttBtn").hidden = !room;   // push-to-talk only makes sense with others in the room
+  $("pttBtn").hidden = $("micBtn").hidden = !room;   // push-to-talk and the open mic only make sense with others in the room
   $("status").innerHTML = "";
   const b = document.createElement("b");
   if (!room) { $("status").textContent = "Watching solo"; return; }
@@ -4173,6 +4177,8 @@ function endRemote() {
 
 /* ---------------- Push-to-talk voice chat ----------------
    Hold Z (or hold the "Hold to talk" button) and everyone else in the room hears your voice.
+   Or turn on the open mic (the "Mic" button, or N) and everyone hears you all the time until you turn
+   it off again: handy when you'd rather not hold a key all movie. Leaving the room turns it off.
    - The first time you press it, the browser asks to use your microphone. After that the microphone
      stays connected while you're in the room, but nothing is sent unless you're holding the button:
      the rest of the time its sound is switched off (silence), so the others hear only what you say
@@ -4191,43 +4197,63 @@ let micState = "off";          // "off" (never asked), "asking", "ready" or "blo
 let pttHeld = false;           // am I holding the talk button/key right now?
 let pttSince = 0;              // when I started holding it (debug screen)
 let talkTotal = 0;             // how many times I've talked (debug screen)
+let openMic = false;           // is the open mic on (everyone hears me all the time)? Off each time you join.
 const voiceOut = new Map();    // my voice calls to others: their id -> call
 const voiceIn = new Map();     // others' voice calls to me: their id -> { call, audio (the <audio> playing it) }
-// Is my voice going out right now? (Holding the button, with the microphone allowed.)
-function talkingNow() { return pttHeld && !!micStream; }
-// Start or stop sending: switch the microphone's sound on or off, and tell everyone (for the mic sign).
-function setTalking(on) {
-  const was = talkingNow();
-  pttHeld = on; if (on) pttSince = performance.now();
+// Is my voice going out right now? (Holding the button, or the open mic is on, with the microphone allowed.)
+function talkingNow() { return (pttHeld || openMic) && !!micStream; }
+// Make the microphone, the buttons and my presence match pttHeld and openMic: switch the
+// microphone's sound on or off, and tell everyone (for the mic sign) if that changed.
+function applyTalk(was) {
   if (micStream) for (const tr of micStream.getAudioTracks()) tr.enabled = talkingNow();
-  if (talkingNow() !== was) { if (talkingNow()) talkTotal++; sharePresence(true); renderCrowd(); }
+  if (talkingNow() !== was) { if (talkingNow()) { talkTotal++; pttSince = performance.now(); } sharePresence(true); renderCrowd(); }
   $("pttBtn").classList.toggle("live", talkingNow());
-  $("pttBtn").textContent = talkingNow() ? "Talking… (Z)" : "Hold to talk (Z)";
+  $("pttBtn").textContent = openMic && micStream ? "Mic is open" : talkingNow() ? "Talking… (Z)" : "Hold to talk (Z)";
+  $("micBtn").classList.toggle("live", openMic);
+  $("micBtn").textContent = openMic ? "Mic: on (N)" : "Mic: off (N)";
+}
+// Start or stop holding push-to-talk.
+function setTalking(on) { const was = talkingNow(); pttHeld = on; applyTalk(was); }
+// Get the microphone, asking the browser the first time. Returns true once it's ready; false if the
+// browser said no, or it's still being asked about.
+async function ensureMic() {
+  if (micStream) return true;
+  if (micState === "asking") return false;
+  micState = "asking";
+  try {
+    micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false });
+    micState = "ready";
+    for (const tr of micStream.getAudioTracks()) tr.enabled = false;   // silent until held, or the open mic is turned on
+    sharePresence(true); syncVoice();
+    return true;
+  } catch (err) {
+    micState = "blocked";
+    toast("Couldn't use your microphone. Allow it in the address bar (the lock or camera icon), then try again.");
+    return false;
+  }
 }
 // The talk button or key went down. The first time, ask for the microphone first; if the button is
 // still held once it's allowed, start talking straight away.
 async function pttDown() {
   if (!room) { toast("Voice chat works in a room with friends."); return; }
+  const first = !micStream;
   pttHeld = true;
-  if (!micStream) {
-    if (micState === "asking") return;
-    micState = "asking";
-    try {
-      micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false });
-      micState = "ready";
-      for (const tr of micStream.getAudioTracks()) tr.enabled = false;   // silent until held
-      toast("Microphone on. Hold Z (or the button) whenever you want to talk.");
-      sharePresence(true); syncVoice();
-    } catch (err) {
-      micState = "blocked"; pttHeld = false;
-      toast("Couldn't use your microphone. Allow it in the address bar (the lock or camera icon), then try again.");
-      return;
-    }
-  }
+  if (!(await ensureMic())) { if (micState === "blocked") pttHeld = false; return; }
+  if (first) toast("Microphone on. Hold Z (or the button) whenever you want to talk, or press N to leave it on.");
   setTalking(pttHeld);
 }
-// The talk button or key came up: stop sending.
+// The talk button or key came up: stop holding (the open mic, if on, keeps sending).
 function pttUp() { if (pttHeld) setTalking(false); }
+// The open mic (the Mic button, or N): turn it on and everyone hears me all the time; turn it off and
+// I'm silent again (except while holding push-to-talk).
+async function toggleOpenMic() {
+  if (!room) { toast("Voice chat works in a room with friends."); return; }
+  const was = talkingNow();
+  if (openMic) { openMic = false; applyTalk(was); toast("Mic off. Hold Z to talk."); return; }
+  if (!(await ensureMic())) return;
+  const was2 = talkingNow(); openMic = true; applyTalk(was2);
+  toast("Mic on: everyone can hear you. Press N (or the Mic button) to turn it off.");
+}
 // Keep my voice calls matching the room: call everyone with voice who isn't called yet (or whose
 // call broke), and hang up on anyone who left. Runs when people come and go, and every 5 seconds.
 function syncVoice() {
@@ -4265,6 +4291,7 @@ function onVoiceCall(call) {
 // Leaving the room: hang up every voice call, and let go of the microphone.
 function voiceDown() {
   pttUp();
+  if (openMic) { const was = talkingNow(); openMic = false; applyTalk(was); }   // leaving the room turns the open mic off
   for (const id of [...voiceOut.keys()]) dropVoice(id);
   for (const [, v] of voiceIn) { try { v.call.close(); } catch {} v.audio.srcObject = null; v.audio.remove(); }
   voiceIn.clear();
@@ -4278,6 +4305,7 @@ function voiceRows() {
   return [
     ["Microphone", micState + (micStream ? " (" + micStream.getAudioTracks().map((t) => t.readyState + (t.enabled ? ", sending" : ", silent")).join(" ") + ")" : "")],
     ["Talking", talkingNow() ? "yes, for " + ((performance.now() - pttSince) / 1000).toFixed(1) + "s" : "no"] ,
+    ["Open mic", openMic ? "on (everyone hears me)" : "off"],
     ["Times talked", String(talkTotal)],
     ["My voice to", [...voiceOut].map(([id, c]) => whoIs(id) + "=" + st(c)).join(", ") || "nobody"],
     ["Hearing", [...voiceIn].map(([id, v]) => whoIs(id) + "=" + st(v.call) + (friendTalking(id) ? " (talking)" : "")).join(", ") || "nobody"]
@@ -4842,6 +4870,7 @@ function joinRows() {
 // Welcome-screen wiring. Opening an invite link (…#K7QPM) fills in the code for you.
 $("nick").value = myNick;
 $("copyDiag").addEventListener("click", copyDebug);
+$("micBtn").addEventListener("click", toggleOpenMic);   // the open mic on/off (see "Push-to-talk")
 // The "Hold to talk" button: talking while it's pressed (mouse or finger), stopping when let go or
 // when the pointer slides off it.
 { const b = $("pttBtn");
@@ -6180,7 +6209,7 @@ function updateFP(t, dt) {
 // Frame-rate counter (updated in the main loop).
 let fps = 0, fpsFrames = 0, fpsT = performance.now();
 // Version label shown on the debug screen. Update it when making a notable change.
-const BUILD = "v2.42 · 2026-12-10";
+const BUILD = "v2.43 · 2026-12-10";
 
 /* ---------------- STAYING UP TO DATE ----------------
    GitHub Pages lets browsers reuse a saved copy of this page for up to 10 minutes, so right after
