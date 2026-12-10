@@ -4851,47 +4851,42 @@ addEventListener("pagehide", () => { try { if (p2p) p2p.peer.destroy(); } catch 
 
 // ---- Relay servers for tough networks (TURN) ----
 // Normally friends' browsers connect straight to each other. Some home and office networks block
-// that, which shows up as a black screen with the connection stuck on "checking". A relay
-// (TURN) server fixes it: when a direct connection can't be made, the video passes through the
-// relay instead. Browsers only use it when they have to, so it costs nothing otherwise.
-// We list two free relays:
-//   - Open Relay by Metered (staticauth.openrelay.metered.ca), 20 GB a month free with no account. Its login is
-//     made from a public "shared secret" (the standard way TURN servers hand out temporary logins).
-//   - PeerJS's own relay servers (what PeerJS uses when nothing is set up).
-// NOTE (November 2026): both free relays appear to have shut down (their addresses no longer lead
-// anywhere), so for now there may be no working relay unless a private one is set up. The debug
-// screen's "Relay check" line tests them from your own browser (see checkRelays()).
-// For a private, reliable relay, put an address that hands out relay logins into TURN_API_URL below:
-// either a Metered credentials address (…metered.live/api/v1/turn/credentials?apiKey=…; free plan is
-// only 500 MB a month) or a Cloudflare credentials Worker (1,000 GB a month free), which answers with
-// { iceServers: [...] }.
+// that, which shows up as a black screen with the connection stuck on "checking" (it also happens
+// with two computers on the same home network). A relay (TURN) server fixes it: when a direct
+// connection can't be made, the video and voice pass through the relay instead. Browsers only use
+// it when they have to, so it uses nothing otherwise.
+// The relay is ExpressTURN's free plan (set up December 2026): 1 TB a month, no card on the account,
+// so it can never cost anything; if the month's allowance ever runs out, the relay just stops until
+// the next month and the game carries on as it did without it. Its login is a fixed username and
+// password (on the free plan), so it's written here in the open: the worst anyone could do with it
+// is use up the free allowance. To change it, edit EXPRESSTURN below.
+// (The two free relays used before, Open Relay and PeerJS's own, shut down in November 2026 and
+// were taken out.)
+// The debug screen's "Relay check" line tests the relay from your own browser (see checkRelays()).
+// For a different private relay, an address that hands out relay logins can go in TURN_API_URL:
+// either a Metered credentials address (…metered.live/api/v1/turn/credentials?apiKey=…) or a
+// Cloudflare credentials Worker, which answers with { iceServers: [...] }. Its relays are used
+// alongside ExpressTURN.
 const TURN_API_URL = "";
-const OPENRELAY = { host: "staticauth.openrelay.metered.ca", secret: "openrelayprojectsecret" };
+// ExpressTURN free plan: the relay's address (UDP and TCP on port 3478), username and password.
+const EXPRESSTURN = { host: "free.expressturn.com", username: "000000002112349286", credential: "GTQEXAzbA4pABSpVU+hJpCpFl7I=" };
 let iceInfo = "not set up yet";   // what was set up, for the debug screen
 // Build the list of servers that help browsers find each other (STUN) and relay when needed (TURN).
 async function iceServers() {
   const list = [{ urls: "stun:stun.l.google.com:19302" }];
-  // A private Metered relay, if one is set up above (wait at most 4 seconds for it).
+  // ExpressTURN (see above): tried first by UDP (quickest), then TCP for networks that block UDP.
+  list.push({ urls: ["turn:" + EXPRESSTURN.host + ":3478?transport=udp", "turn:" + EXPRESSTURN.host + ":3478?transport=tcp"], username: EXPRESSTURN.username, credential: EXPRESSTURN.credential });
+  iceInfo = "ExpressTURN";
+  // A private relay, if one is set up above (wait at most 4 seconds for it).
   if (TURN_API_URL) {
     try {
       const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 4000);
       const got = await (await fetch(TURN_API_URL, { signal: ctl.signal })).json(); clearTimeout(timer);
       // Metered sends a plain list; a Cloudflare credentials Worker sends { iceServers: [...] }. Either works.
       const servers = Array.isArray(got) ? got : got && Array.isArray(got.iceServers) ? got.iceServers : null;
-      if (servers && servers.length) { iceInfo = "private relay (" + servers.length + " server groups)"; return list.concat(servers.slice(0, 6)); }
+      if (servers && servers.length) { iceInfo = "ExpressTURN + private relay (" + servers.length + " server groups)"; return list.concat(servers.slice(0, 4)); }
     } catch {}
   }
-  // Open Relay: the login is "<expiry time>:<any name>" and the password is a signature of it made
-  // with the shared secret (HMAC-SHA1, as TURN servers expect). Good for 24 hours.
-  try {
-    const user = Math.floor(Date.now() / 1000) + 86400 + ":ghostmatinee", enc = new TextEncoder();
-    const key = await crypto.subtle.importKey("raw", enc.encode(OPENRELAY.secret), { name: "HMAC", hash: "SHA-1" }, false, ["sign"]);
-    const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, enc.encode(user)));
-    const credential = btoa(String.fromCharCode(...sig));
-    list.push({ urls: ["turn:" + OPENRELAY.host + ":80", "turn:" + OPENRELAY.host + ":443?transport=tcp", "turns:" + OPENRELAY.host + ":443?transport=tcp"], username: user, credential });
-    iceInfo = "Open Relay + PeerJS relays";
-  } catch { iceInfo = "PeerJS relays only (this browser can't make the Open Relay login)"; }
-  list.push({ urls: ["turn:eu-0.turn.peerjs.com:3478", "turn:us-0.turn.peerjs.com:3478"], username: "peerjs", credential: "peerjsp" });
   return list;
 }
 // ---- Relay check ----
@@ -6383,7 +6378,7 @@ function updateFP(t, dt) {
 // Frame-rate counter (updated in the main loop).
 let fps = 0, fpsFrames = 0, fpsT = performance.now();
 // Version label shown on the debug screen. Update it when making a notable change.
-const BUILD = "v2.44 · 2026-12-10";
+const BUILD = "v2.45 · 2026-12-10";
 
 /* ---------------- STAYING UP TO DATE ----------------
    GitHub Pages lets browsers reuse a saved copy of this page for up to 10 minutes, so right after
